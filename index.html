@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>VK Runner</title>
+  <style>
+    html,body{height:100%;margin:0;font-family:Arial,Helvetica,sans-serif;background:#000}
+    #gameWrap{width:100%;height:100vh;display:flex;align-items:flex-end;justify-content:center;overflow:hidden;position:relative;background-size:cover;background-position:center}
+    canvas{background:transparent;display:block}
+    .ui{position:absolute;top:12px;left:12px;color:#fff;z-index:50;text-shadow:0 1px 2px #000;}
+    .btns{position:absolute;right:12px;top:12px;z-index:50}
+    button{padding:8px 10px;border-radius:8px;border:none;background:#06b6d4;color:#022;cursor:pointer;font-weight:700}
+    .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;z-index:60;pointer-events:none}
+    .panel{background:rgba(2,6,23,0.7);color:#fff;padding:18px;border-radius:12px;pointer-events:auto;text-align:center}
+    .small{font-size:13px;color:#cbd5e1}
+    .hide{display:none}
+    .controls{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);z-index:70;display:flex;gap:12px}
+    .touch-btn{background:rgba(255,255,255,0.12);border-radius:50%;width:64px;height:64px;display:flex;align-items:center;justify-content:center;font-size:22px;color:#fff;border:2px solid rgba(255,255,255,0.06)}
+    @media (min-width:900px){.controls{display:none}}
+  </style>
+</head>
+<body>
+
+<div id="gameWrap">
+  <div class="ui">
+    <div><strong>VK Runner</strong></div>
+    <div class="small">Score: <span id="score">0</span> • Speed: <span id="speed">1</span>x</div>
+  </div>
+  <div class="btns">
+    <button id="startBtn">Start</button>
+  </div>
+
+  <canvas id="game" width="900" height="450"></canvas>
+
+  <div class="controls">
+    <div class="touch-btn" id="jumpBtn">↑</div>
+    <div class="touch-btn" id="duckBtn">↓</div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="panel" id="panel">
+      <h2 id="panelTitle">VK Runner</h2>
+      <p id="panelText">Avoid obstacles. Tap jump to jump. If the old man catches you — Game Over.</p>
+      <div style="margin-top:10px">
+        <button id="playAgain" style="margin-right:8px">Play</button>
+        <button id="editImages">How to replace images</button>
+      </div>
+      <p class="small" style="margin-top:10px">Placeholders used for boy / old-man / background. To customize, replace URLs in code.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+// Configuration: Replace these URLs with your images
+const bgImage = 'https://images.unsplash.com/photo-1501785888041-af3ef285b470?auto=format&fit=crop&w=1600&q=60'; // Background image
+const boyImage = 'https://images.app.goo.gl/yp7KzygSthmSbEWa8'; // Boy character image
+const oldManImage = 'https://images.app.goo.gl/M3ZNjAocrbKKXEwC7'; // Old man character image
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const speedEl = document.getElementById('speed');
+const overlay = document.getElementById('overlay');
+const panelTitle = document.getElementById('panelTitle');
+const panelText = document.getElementById('panelText');
+const startBtn = document.getElementById('startBtn');
+const playAgain = document.getElementById('playAgain');
+const editImages = document.getElementById('editImages');
+const jumpBtn = document.getElementById('jumpBtn');
+const duckBtn = document.getElementById('duckBtn');
+let W=canvas.width, H=canvas.height;
+
+let images = {};
+let usingImgs = false;
+
+// Load background as CSS background for container for parallax feel
+const wrap = document.getElementById('gameWrap');
+wrap.style.backgroundImage = `url("${bgImage}")`;
+
+// Try load optional sprites
+function loadImage(url){
+  return new Promise((res,rej)=>{
+    if(!url){res(null);return;}
+    const i=new Image(); i.crossOrigin="anonymous";
+    i.onload=()=>res(i); i.onerror=()=>res(null); i.src=url;
+  });
+}
+
+async function initImages(){
+  images.boy = await loadImage(boyImage);
+  images.old = await loadImage(oldManImage);
+  usingImgs = Boolean(images.boy || images.old);
+}
+initImages();
+
+// Game state
+let running=false;
+let score=0;
+let speed=1;
+let groundY = H - 80;
+let gravity = 0.8;
+
+// Player
+const player = {
+  x:120, y:groundY, vy:0, w:48, h:64, onGround:true, ducking:false
+};
+
+// Old man (chaser)
+const chaser = {
+  x:40, y:groundY, w:52, h:68
+};
+
+// Obstacles
+let obstacles=[];
+
+// Spawn obstacle
+function spawnObstacle(){
+  const types = ['rock','low','tall'];
+  const t = types[Math.floor(Math.random()*types.length)];
+  let o = {type:t, x:W + Math.random()*200 + 40};
+  if(t==='rock'){ o.w=34; o.h=30; o.y=groundY - o.h; }
+  if(t==='low'){ o.w=60; o.h=18; o.y=groundY - 12; } // Duck under
+  if(t==='tall'){ o.w=24; o.h=72; o.y=groundY - o.h; } // Jump over
+  obstacles.push(o);
+}
+
+// Controls
+let keys = {};
+document.addEventListener('keydown', e=>{ keys[e.code]=true; if(e.code==='Space') e.preventDefault(); });
+document.addEventListener('keyup', e=>{ keys[e.code]=false; });
+
+jumpBtn.addEventListener('touchstart', e=>{ e.preventDefault(); doJump(); });
+jumpBtn.addEventListener('mousedown', e=>{ e.preventDefault(); doJump(); });
+duckBtn.addEventListener('touchstart', e=>{ e.preventDefault(); player.ducking=true; });
+duckBtn.addEventListener('touchend', e=>{ e.preventDefault(); player.ducking=false; });
+duckBtn.addEventListener('mousedown', e=>{ e.preventDefault(); player.ducking=true; });
+duckBtn.addEventListener('mouseup', e=>{ e.preventDefault(); player.ducking=false; });
+
+function doJump(){
+  if(player.onGround){ player.vy = -14; player.onGround=false; player.ducking=false; }
+}
+
+// Collisions
+function rectsCollide(a,b){
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// Main loop
+let lastTime = 0;
+let spawnTimer=0;
+function update(ts){
+  if(!running) return;
+  const dt = Math.min(40, ts - lastTime);
+  lastTime = ts;
+
+  // Input
+  if(keys['Space'] || keys['ArrowUp']) { doJump(); }
+  player.ducking = player.ducking || keys['ArrowDown'];
+
+  // Physics
+  player.vy += gravity * (dt/16);
+  player.y += player.vy * (dt/16);
+  if(player.y >= groundY){ player.y = groundY; player.vy=0; player.onGround=true; }
+
+  // Duck reduces height
+  let ph = player.ducking ? player.h*0.6 : player.h;
+
+  // Move obstacles left
+  for(let i=obstacles.length-1;i>=0;i--){
+    obstacles[i].x -= 4 * speed * (dt/16);
+    if(obstacles[i].x + obstacles[i].w < -50) obstacles.splice(i,1);
+  }
+
+  // Spawn logic
+  spawnTimer += dt;
+  if(spawnTimer > 1100 - Math.min(750, score*12)){
+    spawnObstacle();
+    spawnTimer = 0;
+  }
+
+  // Chaser logic: slowly approach player based on speed and score
+  const chaseSpeed = 2 + Math.min(4, score/200);
+  chaser.x += chaseSpeed * (dt/16);
+
+  // Score & speed increase
+  score += 0.1 * speed * (dt/16);
+  if(Math.floor(score) % 100 === 0) speed = 1 + Math.floor(score/100)/2;
+  scoreEl.textContent = Math.floor(score);
+  speedEl.textContent = speed.toFixed(1);
+
+  // Collisions with obstacles
+  const playerRect = { x: player.x, y: player.y - ph, w: player.w, h: ph };
+  for(const ob of obstacles){
+    const obRect = { x: ob.x, y: ob.y, w: ob.w, h: ob.h };
+    if(rectsCollide(playerRect, obRect)){
+      if(ob.type === 'low' && player.ducking) continue;
+      if(ob.type === 'tall' && (player.y - ph + 4) < ob.y) continue;
+      endGame('You hit an obstacle!');
+      return;
+    }
+  }
+
+  // Chaser catches player?
+  const chRect = { x: chaser.x, y: chaser.y - ch0
